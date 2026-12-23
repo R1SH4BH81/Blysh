@@ -1,0 +1,491 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>blysh — blurred image previews in 28 bytes</title>
+<meta name="claude:search" content="blysh turns an image into a 28-byte string. Show a blurred preview while the full image loads. JavaScript and Python.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="preload" as="image" href="blossoms.jpg">
+<script>
+/* Apple devices use the real SF Pro Display that ships with the system.
+   Everything else gets Inter Display, re-spaced to the same line widths. */
+if(!/Mac|iPhone|iPad|iPod/.test(navigator.platform||navigator.userAgent))document.documentElement.classList.add('no-sf')
+</script>
+<style>
+@font-face{font-family:"Inter Display Web";src:url(inter-display.woff2) format("woff2");font-weight:400 500;font-display:block}
+:root{
+  color-scheme:dark;
+  --u:clamp(.74px,100vw/1440,1.7px);            /* 1 design px of the 1440 x 900 frame */
+  --font:BlinkMacSystemFont,-apple-system,system-ui,"SF Pro Display",sans-serif;
+  --h-size:63.5;--h-track:-.00997em;--t-track:.02em;
+  --muted:rgba(255,255,255,.6);
+  --out:cubic-bezier(.16,1,.3,1);--in:cubic-bezier(.7,0,.84,0);
+}
+.no-sf{--font:"Inter Display Web",system-ui,sans-serif;--h-size:62;--h-track:-.0172em;--t-track:-.0165em}
+*{box-sizing:border-box;margin:0}
+body{background:#4a689b;color:#fff;font:500 calc(16*var(--u))/calc(22*var(--u)) var(--font);letter-spacing:var(--t-track);font-variation-settings:"opsz" 28;-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;overflow-x:clip}
+.no-sf body{font-variation-settings:normal}
+a,button{color:inherit;font:inherit;letter-spacing:inherit;text-decoration:none;background:none;border:0;padding:0;cursor:pointer;-webkit-tap-highlight-color:transparent}
+:focus-visible{outline:2px solid #fff;outline-offset:3px}
+
+/* ---------- hero ---------- */
+.hero{position:relative;height:100vh;height:100svh;min-height:calc(600*var(--u));overflow:hidden;isolation:isolate;background:linear-gradient(#43608f,#5873a3)}
+.scene,.scene canvas{position:absolute;inset:0;width:100%;height:100%}
+.scene{z-index:-2;transform-origin:50% 0;animation:settle 2s var(--out) backwards;background:url(blossoms.jpg) 50% 0/cover}
+.mark{position:absolute;z-index:-1;left:50%;bottom:calc(70*var(--u));width:calc(373.33*var(--u));height:calc(373.33*var(--u));margin-left:calc(-186.67*var(--u));fill:#fff;opacity:.1;overflow:visible;pointer-events:none}
+.mark path:first-child{animation:joinA 1.8s .35s var(--out) backwards}
+.mark path:last-child{animation:joinB 1.8s .35s var(--out) backwards}
+
+/* ---------- nav ---------- */
+.nav{position:absolute;inset:calc(24*var(--u)) 0 auto;height:calc(39*var(--u));display:flex;align-items:center}
+.logo{position:absolute;left:calc(75*var(--u));top:calc(10*var(--u));display:flex;height:calc(24*var(--u));fill:#fff}
+.logo svg{overflow:visible;display:block}
+.logo .sym{width:calc(24*var(--u));height:calc(24*var(--u));transition:transform .7s var(--out)}
+.logo:hover .sym{transform:rotate(90deg)}
+.logo .wordmark{margin-left:calc(8.45*var(--u));font-size:calc(24*var(--u));line-height:calc(24*var(--u));font-weight:500;letter-spacing:-.02em}
+.logo .word path:last-child{opacity:.6}
+.links{position:absolute;left:calc(496.33*var(--u));display:flex;gap:calc(24*var(--u))}
+.item{position:relative;height:calc(39*var(--u));display:flex;align-items:center}
+.item>button,.item>a{display:flex;align-items:center;gap:calc(4*var(--u));height:100%;white-space:nowrap}
+.chev{width:calc(16*var(--u));height:calc(16*var(--u));fill:none;stroke:#fff;stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round;opacity:.6;transition:transform .3s var(--out),opacity .15s}
+.item:hover .chev{opacity:1}
+.item.open .chev{transform:rotate(180deg)}
+.account{position:absolute;right:calc(71*var(--u));display:flex;align-items:center;gap:calc(22.3*var(--u));white-space:nowrap}
+.line{transition:opacity .15s}
+.line:hover{opacity:.7}
+
+/* ---------- buttons ---------- */
+.btn{display:inline-flex;align-items:center;justify-content:center;height:calc(39*var(--u));padding:0 calc(16*var(--u));border-radius:99px;white-space:nowrap;transition:transform .35s var(--out),background-color .15s}
+.btn:active{transform:scale(.97);transition-duration:.1s}
+.solid{background:#fff;color:#000}
+.solid:hover{background:rgba(255,255,255,.88)}
+.glass{position:relative;overflow:hidden;background:linear-gradient(90deg,rgba(255,255,255,.145),rgba(255,255,255,.055) 48%,rgba(255,255,255,.05));box-shadow:inset .6px .6px .3px rgba(203,226,255,.92),inset -.6px -.6px .3px rgba(203,226,255,.66)}
+.glass::before{content:"";position:absolute;inset:0;background:#fff;opacity:0;transition:opacity .15s}
+.glass:hover::before{opacity:.1}
+.glass span{position:relative;background:linear-gradient(90deg,#fff 12%,rgba(255,255,255,.68));-webkit-background-clip:text;background-clip:text;color:transparent}
+
+/* ---------- dropdown ----------
+   The pane itself (refraction, tint, rim) is drawn by the tree shader; this is only its content. */
+.menu{position:absolute;top:calc(39*var(--u));left:calc(-.33*var(--u));width:calc(176*var(--u));padding:calc(8*var(--u));list-style:none;border-radius:calc(20*var(--u));visibility:hidden;transition:visibility 0s .16s}
+.menu::after{content:"";position:absolute;left:0;right:0;top:-8px;height:8px}
+.menu .hl{position:absolute;left:calc(8*var(--u));top:calc(8*var(--u));width:calc(160*var(--u));height:calc(35*var(--u));border-radius:calc(12*var(--u));background:rgba(255,255,255,.09);transition:transform .32s var(--out),background-color .15s,opacity .14s;opacity:0}
+.menu:hover .hl{background:rgba(255,255,255,.18)}
+.menu a{position:relative;display:flex;align-items:center;height:calc(35*var(--u));padding-left:calc(14.2*var(--u));border-radius:calc(12*var(--u));text-shadow:0 1px 2px rgba(0,0,0,.25)}
+.menu li:not(.hl){opacity:0;transform:translateY(calc(6*var(--u)));transition:opacity .14s,transform 0s .16s}
+.open .menu{visibility:visible;transition:none}
+.open .menu .hl{opacity:1;transition:transform .32s var(--out),background-color .15s,opacity .4s .12s}
+.open .menu li:not(.hl){opacity:1;transform:none;transition:opacity .38s var(--out),transform .5s var(--out);transition-delay:calc(var(--i)*45ms + 90ms)}
+.no-gl .menu{background:rgba(30,40,62,.45);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);opacity:0;transition:opacity .2s,visibility 0s .2s}
+.no-gl .open .menu{opacity:1;transition:opacity .2s}
+.burger{display:none}
+
+/* ---------- copy ---------- */
+h1{position:absolute;left:calc(100.5*var(--u));bottom:calc(73.7*var(--u));font-size:calc(var(--h-size)*var(--u));line-height:calc(63*var(--u));font-weight:400;letter-spacing:var(--h-track);white-space:nowrap}
+h1>span{display:block}h1 i{font-style:normal}
+h1 .w{display:inline-block;animation:rise 1.25s var(--out) backwards;animation-delay:calc(var(--i)*75ms + .5s)}
+h1 .m{color:var(--muted)}
+/* optical nudges that match the frame's glyph positions in SF Pro */
+h1 .d{position:relative;left:.021em}h1 .k1{margin-left:-.0157em}h1 .k2{margin-left:-.0085em}
+.no-sf h1 :is(.d,.k1,.k2){left:0;margin-left:0}
+.side{position:absolute;left:calc(1016*var(--u));bottom:calc(72.67*var(--u))}
+.side p{white-space:nowrap}
+.side p span{display:block;animation:rise 1.1s var(--out) backwards;animation-delay:calc(var(--i)*80ms + .85s)}
+.cta{display:flex;gap:calc(16*var(--u));margin-top:calc(23.8*var(--u))}
+.cta>*{animation:rise 1.1s var(--out) backwards;animation-delay:calc(var(--i)*80ms + 1.1s)}
+.logo,.item>button,.item>a,.account>*{animation:drop 1s var(--out) backwards;animation-delay:calc(var(--i)*55ms + .25s)}
+
+@keyframes settle{from{transform:scale(1.07)}}
+@keyframes rise{from{opacity:0;filter:blur(8px);transform:translateY(calc(26*var(--u)))}}
+@keyframes drop{from{opacity:0;transform:translateY(calc(-14*var(--u)))}}
+@keyframes joinA{from{opacity:0;transform:translate(46px,-46px)}}
+@keyframes joinB{from{opacity:0;transform:translate(-46px,46px)}}
+
+/* ---------- small screens ---------- */
+@media(max-width:980px){
+  :root{--u:1px}
+  .hero{min-height:640px;display:flex;flex-direction:column;justify-content:flex-end;padding:0 24px 32px}
+  .nav{inset:16px 24px auto;height:44px}
+  .logo{left:0;top:10px}
+  .links{display:none;left:auto;right:0;top:52px;width:220px;padding:8px;flex-direction:column;gap:0;border-radius:20px;text-shadow:0 1px 2px rgba(0,0,0,.25)}
+  .no-gl .links{background:rgba(30,40,62,.8)}
+  .nav.show .links{display:flex}
+  .item{height:auto;flex-direction:column;align-items:stretch}
+  .item>button,.item>a{height:44px;padding:0 14px;justify-content:space-between;animation:none}
+  .menu{position:static;display:none;width:auto;padding:0}
+  .menu .hl{display:none}.menu a{height:44px;padding-left:28px}
+  .open .menu{display:block}
+  .account{right:0;gap:14px}.account .line{display:none}
+  .burger{display:grid;place-items:center;width:44px;height:44px;border-radius:50%}
+  .burger svg{width:20px;stroke:#fff;stroke-width:1.5;stroke-linecap:round}
+  .burger path{transition:transform .3s var(--out);transform-origin:10px 10px}
+  .show .burger path:first-child{transform:translateY(3px) rotate(45deg)}.show .burger path:last-child{transform:translateY(-3px) rotate(-45deg)}
+  .mark{bottom:auto;top:44%;width:min(300px,76vw);height:auto;margin:0;transform:translate(-50%,-30%)}
+  h1,.side{position:static}
+  h1{font-size:clamp(40px,13vw,58px);line-height:1}
+  .side{margin-top:24px;max-width:360px}.side p{white-space:normal}.side p span{display:inline}
+  .cta{flex-wrap:wrap;gap:12px}.cta .btn{height:44px;padding:0 18px}
+}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition-duration:.01ms!important}}
+</style>
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+  <path id="mark-a" d="M167.5 5.5Q186.7 2.5 205.8 5.5Q209 6 209 9.5L209 131L297.5 44.2Q300 43 302.5 45Q319 56 329.3 72Q331 75 328.6 77.5L242.9 164.8L363.5 164.8Q367 165.2 367.8 168.6Q371 187.5 367.8 206.5Q367 210.3 363.5 210.6L243 210.6L328 297Q330.5 299.7 329 302.5Q318 318.5 302.3 329.2Q299.5 331 297 328.6L250 282.5Q224.6 259 224.6 236L224.6 187A37.5 37.5 0 0 0 187 149.4L132 149.2Q115.5 149 105 138L45 78.5Q43 75.5 45.2 72.3Q56 56 71.5 45.4Q74.5 43.7 77 46L164 131.3L164 9.5Q164 6 167.5 5.5Z"/>
+  <path id="mark-b" d="M9.5 165.2L184 165.2Q208.8 165.2 208.8 190L208.8 364Q208.5 367.8 205 368.6Q186.5 371.5 168 368.6Q164.5 368 164.5 364L164.5 243L77.5 328.5Q74.5 330.8 71.5 328.8Q55 317 45 302Q43 299 45.5 296.5L130.3 210.5L9.5 210.4Q6 210 5.4 206.5Q2.5 187.5 5.4 169Q6 165.5 9.5 165.2Z"/>
+</defs></svg>
+
+<main class="hero" id="hero">
+  <div class="scene" aria-hidden="true"><canvas id="tree"></canvas></div>
+
+  <svg class="mark" id="mark" viewBox="0 0 373.33 373.33" aria-hidden="true">
+    <path d="M167.5 5.5Q186.7 2.5 205.8 5.5Q209 6 209 9.5L209 131L297.5 44.2Q300 43 302.5 45Q319 56 329.3 72Q331 75 328.6 77.5L242.9 164.8L363.5 164.8Q367 165.2 367.8 168.6Q371 187.5 367.8 206.5Q367 210.3 363.5 210.6L243 210.6L328 297Q330.5 299.7 329 302.5Q318 318.5 302.3 329.2Q299.5 331 297 328.6L250 282.5Q224.6 259 224.6 236L224.6 187A37.5 37.5 0 0 0 187 149.4L132 149.2Q115.5 149 105 138L45 78.5Q43 75.5 45.2 72.3Q56 56 71.5 45.4Q74.5 43.7 77 46L164 131.3L164 9.5Q164 6 167.5 5.5Z"/><path d="M9.5 165.2L184 165.2Q208.8 165.2 208.8 190L208.8 364Q208.5 367.8 205 368.6Q186.5 371.5 168 368.6Q164.5 368 164.5 364L164.5 243L77.5 328.5Q74.5 330.8 71.5 328.8Q55 317 45 302Q43 299 45.5 296.5L130.3 210.5L9.5 210.4Q6 210 5.4 206.5Q2.5 187.5 5.4 169Q6 165.5 9.5 165.2Z"/>
+  </svg>
+
+  <nav class="nav" id="nav" aria-label="Main">
+    <a class="logo" href="#" aria-label="blysh" style="--i:0">
+      <svg class="sym" viewBox="3.5 3.5 367 367"><use href="#mark-a"/><use href="#mark-b"/></svg>
+      <span class="wordmark">blysh</span>
+    </a>
+    <div class="links" id="links">
+      <div class="item has-menu" id="features">
+        <button type="button" id="features-btn" aria-expanded="false" aria-controls="features-menu" style="--i:1">Packages<svg class="chev" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4"/></svg></button>
+        <ul class="menu" id="features-menu">
+          <li class="hl" role="presentation"></li>
+          <li style="--i:0"><a href="https://www.npmjs.com/package/useblysh">npm</a></li>
+          <li style="--i:1"><a href="https://pypi.org/project/useblysh">PyPI</a></li>
+          <li style="--i:2"><a href="https://github.com/R1SH4BH81/Blysh">GitHub</a></li>
+          <li style="--i:3"><a href="https://github.com/R1SH4BH81/Blysh/releases">Releases</a></li>
+        </ul>
+      </div>
+      <div class="item has-menu" id="resources">
+        <button type="button" id="resources-btn" aria-expanded="false" aria-controls="resources-menu" style="--i:2">Docs<svg class="chev" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4"/></svg></button>
+        <ul class="menu" id="resources-menu">
+          <li class="hl" role="presentation"></li>
+          <li style="--i:0"><a href="https://github.com/R1SH4BH81/Blysh#installation">Install</a></li>
+          <li style="--i:1"><a href="https://github.com/R1SH4BH81/Blysh#readme">JavaScript</a></li>
+          <li style="--i:2"><a href="https://github.com/R1SH4BH81/Blysh#readme">Python</a></li>
+          <li style="--i:3"><a href="https://github.com/R1SH4BH81/Blysh#readme">README</a></li>
+        </ul>
+      </div>
+      <div class="item has-menu" id="company">
+        <button type="button" id="company-btn" aria-expanded="false" aria-controls="company-menu" style="--i:3">Project<svg class="chev" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4"/></svg></button>
+        <ul class="menu" id="company-menu">
+          <li class="hl" role="presentation"></li>
+          <li style="--i:0"><a href="https://github.com/R1SH4BH81/Blysh/issues">Issues</a></li>
+          <li style="--i:1"><a href="https://github.com/R1SH4BH81/Blysh/blob/main/CONTRIBUTING.md">Contributing</a></li>
+          <li style="--i:2"><a href="https://github.com/R1SH4BH81/Blysh/blob/main/LICENSE">License</a></li>
+        </ul>
+      </div>
+      <div class="item"><a href="https://github.com/R1SH4BH81/Blysh" style="--i:4"><span class="line">GitHub</span></a></div>
+    </div>
+    <div class="account">
+      <a href="https://www.npmjs.com/package/useblysh" class="line" style="--i:5">npm</a>
+      <a href="https://www.npmjs.com/package/useblysh" class="btn solid" style="--i:6">Install</a>
+      <button type="button" class="burger" id="burger" aria-label="Menu" aria-expanded="false" aria-controls="links" style="--i:7"><svg viewBox="0 0 20 20"><path d="M3 7h14"/><path d="M3 13h14"/></svg></button>
+    </div>
+  </nav>
+
+  <h1 aria-label="Images load blurred, then sharp.">
+    <span aria-hidden="true"><span class="w" style="--i:0">Images</span> <span class="w" style="--i:1">load</span></span>
+    <span aria-hidden="true"><span class="w" style="--i:2">blurred<i class="d">,</i></span> <span class="w m k1" style="--i:3">then</span></span>
+    <span aria-hidden="true"><span class="w m" style="--i:5">sharp<i class="d">.</i></span></span>
+  </h1>
+
+  <div class="side">
+    <p><span style="--i:0">blysh turns an image into a 28-byte string. </span><span style="--i:1">Send it with your API response and show a </span><span style="--i:2">blurred preview until the full image loads.</span></p>
+    <div class="cta">
+      <a href="https://www.npmjs.com/package/useblysh" class="btn solid" style="--i:0">Install with npm</a>
+      <a href="https://github.com/R1SH4BH81/Blysh" class="btn glass" style="--i:1"><span>View on GitHub</span></a>
+    </div>
+  </div>
+</main>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const calm=matchMedia('(prefers-reduced-motion: reduce)');
+document.addEventListener('click',e=>{if(e.target.closest('a[href="#"]'))e.preventDefault()});
+
+/* ================= dropdowns =================
+   Three menus, one pane of glass: opening another menu sends the same lens across. */
+let openItem=null;
+{
+  const items=[...document.querySelectorAll('.has-menu')];let timer=0;
+  const desk=()=>innerWidth>980,mouse=e=>e.pointerType==='mouse'&&desk();
+  const parts=it=>({btn:it.querySelector('button'),menu:it.querySelector('.menu'),hl:it.querySelector('.hl'),rows:[...it.querySelectorAll('.menu a')]});
+  const light=(it,i)=>it.querySelector('.hl').style.transform=`translateY(${i*100}%)`;
+  const set=it=>{
+    clearTimeout(timer);if(it===openItem)return;
+    items.forEach(o=>{o.classList.toggle('open',o===it);o.querySelector('button').setAttribute('aria-expanded',o===it)});
+    openItem=it;if(it)light(it,0);window.__lens&&__lens();
+  };
+  items.forEach(it=>{
+    const{btn,rows}=parts(it);
+    it.addEventListener('pointerenter',e=>{if(mouse(e))set(it)});
+    it.addEventListener('pointerleave',e=>{if(mouse(e)){clearTimeout(timer);timer=setTimeout(()=>set(null),180)}});
+    btn.addEventListener('click',e=>{const hover=e.detail&&matchMedia('(hover:hover)').matches&&desk();set(!hover&&openItem===it?null:it)});
+    rows.forEach((a,i)=>{a.addEventListener('pointerenter',()=>light(it,i));a.addEventListener('focus',()=>light(it,i))});
+    it.addEventListener('focusout',e=>{if(e.relatedTarget&&!it.contains(e.relatedTarget)&&openItem===it&&desk())set(null)});
+  });
+  document.addEventListener('keydown',e=>{
+    if(!openItem)return;const it=openItem,{btn,rows}=parts(it),inside=it.contains(document.activeElement);
+    if(e.key==='Escape'){set(null);if(inside)btn.focus()}
+    if((e.key==='ArrowDown'||e.key==='ArrowUp')&&inside){e.preventDefault();const n=rows.indexOf(document.activeElement),L=rows.length;rows[e.key==='ArrowDown'?(n+1)%L:n<=0?L-1:n-1].focus()}
+  });
+  document.addEventListener('pointerdown',e=>{if(openItem&&desk()&&!openItem.contains(e.target))set(null)});
+  document.querySelectorAll('.item:not(.has-menu)').forEach(o=>o.addEventListener('pointerenter',()=>desk()&&set(null)));
+  /* the frame shows Resources open, so the intro ends on that state */
+  if(desk())setTimeout(()=>{if(!openItem)set($('resources'))},calm.matches?0:2100);
+  $('burger').onclick=()=>{const on=$('nav').classList.toggle('show');$('burger').setAttribute('aria-expanded',on);window.__lens&&__lens()};
+}
+
+/* ================= the tree =================
+   The artwork is one texture on a fine mesh. Branches bend with a travelling
+   wind, and every blossom sits on its own damped spring. Units: 1440 x 900. */
+const DW=1440,DH=900,TOP=600;
+/* x, y, radius of each blossom; small ones are buds and swing from their stem */
+const FLOWERS=[[102,55,44],[52,68,32],[205,82,58],[193,142,38],[45,128,24],[16,97,17],[12,212,34],[60,248,32],[92,286,13],[97,321,15],[172,354,47],[258,316,42],[80,412,46],[130,408,20],[165,451,19],[232,462,13],[278,438,38],[268,201,20],[288,80,18],[229,208,13],[366,146,56],[434,128,24],[422,204,58],[323,207,15],[371,47,18],[396,264,14],[474,265,13],[532,88,34],[541,176,50],[578,264,30],[546,318,32],[624,233,14],[601,109,19],[698,144,45],[655,178,15],[667,204,12],[744,178,14],[764,168,20],[791,104,37],[848,128,55],[814,203,40],[889,221,18],[955,222,30],[919,59,19],[951,77,20],[996,140,16],[955,148,15],[790,53,14],[1057,38,46],[1116,84,38],[1161,133,29],[1097,171,22],[1148,258,48],[1025,269,18],[1063,293,21],[1099,294,16],[1182,324,13],[1303,64,25],[1376,162,44],[1418,140,36],[1313,212,46],[1220,188,20],[1254,236,38],[1384,282,58],[1310,291,16],[1260,372,55],[1232,438,50],[1361,408,18],[1327,430,19],[1357,506,36],[1418,474,22],[215,35,40],[715,35,50],[1240,30,55],[480,15,36],[610,10,18]];
+
+const hero=$('hero'),scene=hero.querySelector('.scene'),cv=$('tree');
+let W=0,H=0,k=1,ox=0,dpr=1;
+const COLS=144,ROWS=60,N=(COLS+1)*(ROWS+1)+2*(COLS+1);
+const X=new Float32Array(N),Y=new Float32Array(N),B=new Float32Array(N),pos=new Float32Array(N*2),uv=new Float32Array(N*2);
+const smooth=(a,b,v)=>{v=Math.min(1,Math.max(0,(v-a)/(b-a)));return v*v*(3-2*v)};
+let n=0;
+for(let j=0;j<=ROWS+1;j++)for(let i=0;i<=COLS;i++,n++){
+  const x=i/COLS*DW,y=j>ROWS?DH:j/ROWS*TOP;X[n]=x;Y[n]=y;uv[n*2]=x/DW;uv[n*2+1]=y/DH;
+  /* stiff at the canopy and frame edges, loose at the hanging tips, still in open sky */
+  B[n]=smooth(0,430,y)*smooth(0,70,x)*smooth(0,70,DW-x)*(1-smooth(TOP-50,TOP-5,y));
+}
+const blooms=FLOWERS.map(([x,y,r],i)=>{
+  const bud=r<27,cy=bud?y-r*.9:y,R=r*(bud?1.75:1.4),v=[];
+  for(let q=0;q<N;q++){const dx=X[q]-x,dy=Y[q]-y,d=Math.hypot(dx,dy)/R;if(d<1&&Y[q]>0&&X[q]>0&&X[q]<DW){const e=1-d*d;v.push(q,e*e*(3-2*e),X[q]-x,Y[q]-cy)}}
+  return{x,y,r,bud,v:new Float32Array(v),a:0,s:0,ph:i*2.399,f:1.1+(i*.618%1)*.9,amp:bud?.085:.05};
+});
+
+let gl,ok=false,buf;
+const idx=new Uint16Array(COLS*(ROWS+1)*6);{let q=0;for(let j=0;j<=ROWS;j++)for(let i=0;i<COLS;i++){const a=j*(COLS+1)+i,b=a+COLS+1;idx.set([a,b,a+1,a+1,b,b+1],q);q+=6}}
+
+/* ================= liquid glass =================
+   Optics after Outpace Studios' write-up (glass.outpacestudios.com): a convex squircle
+   dome, flat in the centre, whose slope refracts a straight-down ray by Snell's law at
+   n = 1.5. Instead of an SVG filter over a copy of the page, the lens bends the pixels
+   the tree has just drawn, so it is live in every browser.
+   All lengths are in design px and scale with the layout. */
+const GLASS={
+  bezel:35,      /* width of the curved rim band */
+  depth:132,     /* how far the rim throws the ray */
+  split:.055,     /* extra bend for red, less for blue */
+  radius:20,
+  tint:.3,       /* black over the pane */
+  rim:.75        /* hairline width in css px */
+};
+const LENS=`precision highp float;
+uniform sampler2D s;uniform vec2 res;uniform vec4 box;      /* centre, half size: device px, y up */
+uniform vec4 g;                                             /* bezel, depth, radius, device px per css px */
+uniform vec4 k;                                             /* split, tint, opacity, rim */
+float sd(vec2 p,vec2 b,float r){vec2 q=abs(p)-b+r;return length(max(q,0.))+min(max(q.x,q.y),0.)-r;}
+float bend(float x){                                        /* x: 0 at the edge, 1 where the pane is flat */
+  float i=1.-clamp(x,.012,1.),i3=i*i*i,slope=i3/pow(1.-i3*i,.75);
+  float a=atan(slope);return sin(a-asin(sin(a)/1.5));
+}
+vec3 tap(vec2 p){return texture2D(s,clamp(p,vec2(.5),res-.5)/res).rgb;}
+void main(){
+  vec2 f=gl_FragCoord.xy;vec3 back=tap(f);
+  vec2 p=f-box.xy;float d=sd(p,box.zw,g.z);
+  /* faint contact shade just outside, so the pane sits on the scene */
+  float shade=.10*exp(-max(sd(p+vec2(0.,1.5*g.w),box.zw,g.z),0.)/(2.2*g.w));
+  if(d>1.){gl_FragColor=vec4(back*(1.-shade*k.z),1.);return;}
+  /* direction of the slope, taken on a rounder shape so the corners swirl instead of creasing */
+  float R=min(max(g.z,g.x*1.25),min(box.z,box.w)),e=1.;
+  vec2 n=vec2(sd(p+vec2(e,0.),box.zw,R)-sd(p-vec2(e,0.),box.zw,R),sd(p+vec2(0.,e),box.zw,R)-sd(p-vec2(0.,e),box.zw,R));
+  n/=max(length(n),1e-4);
+  float x=-d/g.x,push=bend(x)*g.y*k.z;
+  vec3 c=vec3(0.);
+  for(int i=-2;i<=2;i++){                                   /* five taps per channel keep the folds from shimmering */
+    float j=float(i)*.011;
+    c.r+=tap(f-n*push*(1.+k.x+j)).r;c.g+=tap(f-n*push*(1.+j)).g;c.b+=tap(f-n*push*(1.-k.x+j)).b;
+  }
+  c/=5.;
+  c*=1.-k.y;
+  /* light from the upper left: a gleam in the bevel and a hairline on the edge */
+  vec2 L=normalize(vec2(-.42,.91));float ndl=dot(n,L),band=pow(clamp(1.-x,0.,1.),3.);
+  c+=band*(.13*max(ndl,0.)+.05*max(-ndl,0.));
+  float line=1.-smoothstep(k.w-.5,k.w+.5,-d);
+  c=mix(c,vec3(1.),line*mix(.13,ndl>0.?.62:.36,ndl*ndl));
+  gl_FragColor=vec4(mix(back,c,k.z*(1.-smoothstep(-.5,.5,d))),1.);
+}`;
+const lens={p:0,v:0,on:false,x:0,y:0,w:0,h:0};
+let P1,P2,P3,quad,fbt,pbuf,L={};
+function initGL(img){
+  gl=cv.getContext('webgl',{alpha:false,antialias:false,powerPreference:'low-power'});if(!gl)return;
+  const sh=(t,s)=>{const o=gl.createShader(t);gl.shaderSource(o,s);gl.compileShader(o);if(!gl.getShaderParameter(o,gl.COMPILE_STATUS))console.warn(gl.getShaderInfoLog(o));return o};
+  const prog=(v,f,names)=>{const p=gl.createProgram();gl.attachShader(p,sh(gl.VERTEX_SHADER,v));gl.attachShader(p,sh(gl.FRAGMENT_SHADER,f));names.forEach((n,i)=>gl.bindAttribLocation(p,i,n));gl.linkProgram(p);return gl.getProgramParameter(p,gl.LINK_STATUS)?p:null};
+  const VS='attribute vec2 p,t;attribute float a;uniform vec4 m;varying vec3 v;void main(){v=vec3(t,a);gl_Position=vec4(p*m.xy+m.zw,0.,1.);}';
+  P1=prog(VS,'precision highp float;varying vec3 v;uniform sampler2D s;void main(){gl_FragColor=vec4(texture2D(s,v.xy).rgb,1.);}',['p','t','a']);
+  P2=prog(VS,'precision mediump float;varying vec3 v;uniform sampler2D s;void main(){gl_FragColor=texture2D(s,v.xy)*v.z;}',['p','t','a']);
+  P3=prog('attribute vec2 p;void main(){gl_Position=vec4(p,0.,1.);}',LENS,['p']);
+  if(!P1||!P2||!P3)return;
+  const make=(data,use)=>{const b=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,b);gl.bufferData(gl.ARRAY_BUFFER,data,use);return b};
+  L.uv=make(uv,gl.STATIC_DRAW);buf=make(pos,gl.DYNAMIC_DRAW);pbuf=make(petalData,gl.DYNAMIC_DRAW);quad=make(new Float32Array([-1,-1,3,-1,-1,3]),gl.STATIC_DRAW);
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,gl.createBuffer());gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,idx,gl.STATIC_DRAW);
+  const tex=src=>{const x=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,x);if(src)gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,src);
+    for(const[a,b]of[[gl.TEXTURE_MIN_FILTER,gl.LINEAR],[gl.TEXTURE_MAG_FILTER,gl.LINEAR],[gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE],[gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE]])gl.texParameteri(gl.TEXTURE_2D,a,b);return x};
+  const max=gl.getParameter(gl.MAX_TEXTURE_SIZE);let src=img;
+  if(img.width>max){src=document.createElement('canvas');src.width=max;src.height=Math.round(max*DH/DW);src.getContext('2d').drawImage(img,0,0,src.width,src.height)}
+  L.art=tex(src);gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,true);L.pet=tex(atlas);gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,false);
+  fbt=tex();
+  for(const n of['s','res','box','g','k'])L[n]=gl.getUniformLocation(P3,n);
+  L.m1=gl.getUniformLocation(P1,'m');L.m2=gl.getUniformLocation(P2,'m');
+  gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA);ok=true;size();
+}
+function size(){
+  W=hero.clientWidth;H=hero.clientHeight;dpr=Math.min(devicePixelRatio||1,2);
+  cv.width=Math.round(W*dpr);cv.height=Math.round(H*dpr);
+  k=Math.max(W/DW,H/DH);ox=(W-DW*k)/2;
+  if(ok){gl.bindTexture(gl.TEXTURE_2D,fbt);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGB,cv.width,cv.height,0,gl.RGB,gl.UNSIGNED_BYTE,null)
+  }
+}
+/* the pane follows the open menu's box (the whole nav sheet on small screens); position and size ride springs */
+const G={x:[0,0],y:[0,0],w:[0,0],h:[0,0]};let lensEl=null;
+function measure(dt){
+  const small=innerWidth<=980,el=small?($('nav').classList.contains('show')?$('links'):null):openItem&&openItem.querySelector('.menu');
+  lens.on=!!el;if(el)lensEl=el;
+  const spring=(s,to,st,c)=>{for(let i=0;i<3;i++){s[1]+=((to-s[0])*st-s[1]*c)*dt/3;s[0]+=s[1]*dt/3}};
+  const fresh=lens.p<.02,P=[lens.p,lens.v];
+  if(calm.matches){P[0]=lens.on?1:0;P[1]=0}else lens.on?spring(P,1,260,27):spring(P,0,520,44);
+  lens.p=P[0];lens.v=P[1];
+  if(!lens.on&&lens.p<.004){lens.p=lens.v=0;return}
+  if(lensEl){
+    const r=lensEl.getBoundingClientRect(),o=hero.getBoundingClientRect();
+    if(r.width){const to={x:r.left-o.left,y:r.top-o.top,w:r.width,h:r.height};
+      for(const n in G)if(fresh||calm.matches){G[n][0]=to[n];G[n][1]=0}else spring(G[n],to[n],250,27);
+      lens.u=small?1:r.width/176}
+  }
+  for(const n in G)lens[n]=G[n][0];
+  lens.tint=small?.42:GLASS.tint;
+}
+
+/* pointer, in artwork units */
+const ptr={x:-999,y:-999,vx:0,vy:0,on:false};
+let last=0;
+hero.addEventListener('pointermove',e=>{
+  const r=hero.getBoundingClientRect(),x=(e.clientX-r.left-ox)/k,y=(e.clientY-r.top)/k,now=performance.now(),dt=Math.max(8,now-last);last=now;
+  if(ptr.on&&dt<120){ptr.vx+=((x-ptr.x)/dt-ptr.vx)*.4;ptr.vy+=((y-ptr.y)/dt-ptr.vy)*.4}
+  ptr.x=x;ptr.y=y;ptr.on=true;
+});
+hero.addEventListener('pointerleave',()=>ptr.on=false);
+hero.addEventListener('pointerdown',e=>{
+  if(calm.matches||e.target.closest('a,button,.menu'))return;
+  const r=hero.getBoundingClientRect(),x=(e.clientX-r.left-ox)/k,y=(e.clientY-r.top)/k;
+  let hit=0;for(const b of blooms){const d=Math.hypot(b.x-x,b.y-y);if(d<170){b.s+=(b.x<x?-1:1)*(1-d/170)*2.6;if(d<b.r)hit=b}}
+  if(hit)for(let i=0;i<3;i++)petal(hit)
+});
+
+/* a slow wind that crosses the tree from left to right */
+const wind=(x,t)=>.62+.38*Math.sin(t*.42-x*.0021)+.22*Math.sin(t*.93-x*.0034+1.7);
+let intro=1;
+function sway(t,dt){
+  for(let i=0;i<N;i++){
+    const b=B[i],x=X[i],y=Y[i];
+    if(b===0){pos[i*2]=x;pos[i*2+1]=y;continue}
+    const g=wind(x,t)+intro*1.1,c=x*.0052+y*.0031;
+    pos[i*2]=x+b*g*(7.2*Math.sin(t*.86-c)+2.1*Math.sin(t*1.73-c*2.3+.8)+2.4);
+    pos[i*2+1]=y+b*g*(2.9*Math.sin(t*.86-c+1.1)+1.1*Math.sin(t*1.9-c*2.1));
+  }
+  const pv=Math.min(2.5,Math.hypot(ptr.vx,ptr.vy));
+  for(const b of blooms){
+    const g=wind(b.x,t)+intro*1.2,goal=b.amp*g*Math.sin(t*b.f+b.ph);
+    let push=0;if(pv>.02){const d=Math.hypot(b.x-ptr.x,b.y-ptr.y);if(d<150)push=(1-d/150)**2*(ptr.vx+ptr.vy*.4)*16}
+    b.s+=((goal-b.a)*34-b.s*4.2+push)*dt;b.s=Math.max(-3,Math.min(3,b.s));b.a+=b.s*dt;
+    const a=Math.max(-.3,Math.min(.3,b.a)),co=Math.cos(a)-1,si=Math.sin(a),br=b.bud?0:.022*g*Math.sin(t*b.f*.8+b.ph*1.7),v=b.v;
+    for(let q=0;q<v.length;q+=4){const i=v[q]*2,w=v[q+1],dx=v[q+2],dy=v[q+3];pos[i]+=w*(co*dx-si*dy+br*dx);pos[i+1]+=w*(si*dx+co*dy-br*dy)}
+  }
+  ptr.vx*=Math.exp(-dt*7);ptr.vy*=Math.exp(-dt*7);
+  /* keep the frame edges sealed */
+  for(let j=0;j<=ROWS+1;j++){const a=j*(COLS+1)*2;pos[a]=0;pos[a+COLS*2]=DW}
+  for(let i=0;i<=COLS;i++)pos[i*2+1]=0;
+}
+function draw(){
+  const m=[2*k/W,-2*k/H,2*ox/W-1,1],glass=lens.p>0;
+  gl.viewport(0,0,cv.width,cv.height);
+  /* tree */
+  gl.useProgram(P1);gl.uniform4fv(L.m1,m);gl.bindTexture(gl.TEXTURE_2D,L.art);
+  gl.enableVertexAttribArray(0);gl.enableVertexAttribArray(1);gl.disableVertexAttribArray(2);
+  gl.bindBuffer(gl.ARRAY_BUFFER,buf);gl.bufferSubData(gl.ARRAY_BUFFER,0,pos);gl.vertexAttribPointer(0,2,gl.FLOAT,false,0,0);
+  gl.bindBuffer(gl.ARRAY_BUFFER,L.uv);gl.vertexAttribPointer(1,2,gl.FLOAT,false,0,0);
+  gl.drawElements(gl.TRIANGLES,idx.length,gl.UNSIGNED_SHORT,0);
+  /* petals */
+  if(petals.length){
+    gl.useProgram(P2);gl.uniform4fv(L.m2,m);gl.bindTexture(gl.TEXTURE_2D,L.pet);gl.enable(gl.BLEND);gl.enableVertexAttribArray(2);
+    gl.bindBuffer(gl.ARRAY_BUFFER,pbuf);gl.bufferSubData(gl.ARRAY_BUFFER,0,petalData);
+    gl.vertexAttribPointer(0,2,gl.FLOAT,false,20,0);gl.vertexAttribPointer(1,2,gl.FLOAT,false,20,8);gl.vertexAttribPointer(2,1,gl.FLOAT,false,20,16);
+    gl.drawArrays(gl.TRIANGLES,0,petals.length*6);gl.disable(gl.BLEND);gl.disableVertexAttribArray(2);
+  }
+  /* glass */
+  if(glass){
+    const q=dpr,u=lens.u*q,s=.955+.045*lens.p,hw=lens.w/2*s,hh=lens.h/2*s,cx=lens.x+lens.w/2,cy=lens.y+hh,a=Math.min(1,Math.max(0,lens.p));
+    gl.useProgram(P3);gl.bindTexture(gl.TEXTURE_2D,fbt);
+    /* lift only the pixels under the pane, then bend them */
+    const pad=10*q,x0=Math.max(0,Math.floor((cx-hw)*q-pad)),y0=Math.max(0,Math.floor(cv.height-(cy+hh)*q-pad)),x1=Math.min(cv.width,Math.ceil((cx+hw)*q+pad)),y1=Math.min(cv.height,Math.ceil(cv.height-(cy-hh)*q+pad));
+    if(x1<=x0||y1<=y0)return;
+    gl.copyTexSubImage2D(gl.TEXTURE_2D,0,x0,y0,x0,y0,x1-x0,y1-y0);gl.enable(gl.SCISSOR_TEST);gl.scissor(x0,y0,x1-x0,y1-y0);
+    gl.uniform2f(L.res,cv.width,cv.height);gl.uniform4f(L.box,cx*q,cv.height-cy*q,hw*q,hh*q);
+    gl.uniform4f(L.g,GLASS.bezel*u,GLASS.depth*u,GLASS.radius*u,q);gl.uniform4f(L.k,GLASS.split,lens.tint,a,GLASS.rim*q);
+    gl.disableVertexAttribArray(1);gl.bindBuffer(gl.ARRAY_BUFFER,quad);gl.vertexAttribPointer(0,2,gl.FLOAT,false,0,0);gl.drawArrays(gl.TRIANGLES,0,3);gl.disable(gl.SCISSOR_TEST);
+  }
+}
+
+/* ================= falling petals ================= */
+const petals=[],TINT=[['#f7b09c','#dd6f86'],['#f09a94','#cf5676'],['#f9bda6','#e58190']],MAXP=26,petalData=new Float32Array(MAXP*30);
+const atlas=document.createElement('canvas');atlas.width=288;atlas.height=96;
+TINT.forEach(([a,b],i)=>{const g=atlas.getContext('2d');g.setTransform(1,0,0,1,48+i*96,48);g.globalAlpha=1;
+  const f=g.createLinearGradient(0,-40,0,42);f.addColorStop(0,a);f.addColorStop(.55,a);f.addColorStop(1,b);g.fillStyle=f;
+  g.beginPath();g.moveTo(0,42);g.bezierCurveTo(-20,28,-37,2,-27,-24);g.bezierCurveTo(-21,-39,-7,-41,0,-31);g.bezierCurveTo(7,-41,21,-39,27,-24);g.bezierCurveTo(37,2,20,28,0,42);g.fill();
+  g.globalAlpha=.22;g.strokeStyle='#fff';g.lineWidth=1.4;for(const s of[-11,0,11]){g.beginPath();g.moveTo(0,34);g.quadraticCurveTo(s*1.1,6,s,-18);g.stroke()}});
+function petal(from){
+  if(petals.length>22)return;
+  const vis=blooms.filter(b=>b.y>90&&!b.bud&&b.x*k+ox>0&&b.x*k+ox<W),b=from||vis[Math.random()*vis.length|0];if(!b)return;
+  const z=.6+Math.random()*.7;
+  petals.push({x:b.x+(Math.random()-.5)*b.r,y:b.y+b.r*.4,z,s:Math.random()*3|0,r:Math.random()*6.3,vr:(Math.random()-.5)*1.3,p:Math.random()*6.3,q:Math.random()*6.3,sp:.9+Math.random()*.6,vx:from?(Math.random()-.5)*70:8,vy:from?-24:4,age:0});
+}
+let next=2.4;
+function fall(t,dt){
+  if((next-=dt)<0){petal();next=1.5+Math.random()*2.4}
+  for(let i=petals.length;i--;){const p=petals[i];p.age+=dt;
+    const g=wind(p.x,t),swing=Math.sin(t*p.sp+p.p);
+    p.vx+=((g*26+swing*24)*p.z-p.vx)*dt*1.3;p.vy+=((34+Math.cos(t*p.sp*2+p.p*2)*11)*p.z-p.vy)*dt*1.1;
+    p.x+=p.vx*dt;p.y+=p.vy*dt;p.r+=(p.vr+swing*.55)*dt;
+    const X=p.x*k+ox,Y=p.y*k;if(Y>H+30||X>W+40||X<-40){petals.splice(i,1);continue}
+  }
+  petals.forEach((p,i)=>{
+    const s=8.6*p.z,w=s*(.28+.72*Math.abs(Math.cos(t*p.sp*1.25+p.q))),c=Math.cos(p.r),n=Math.sin(p.r),a=Math.min(1,p.age*1.4)*(.62+.33*Math.min(1,p.z));
+    [[-1,-1],[1,-1],[-1,1],[-1,1],[1,-1],[1,1]].forEach(([x,y],j)=>petalData.set([p.x+c*x*s-n*y*w,p.y+n*x*s+c*y*w,(p.s+.5+x*.5)/3,.5+y*.5,a],i*30+j*5));
+  });
+}
+
+/* ================= loop ================= */
+let t=0,prev=0,mx=0,my=0;
+const mark=$('mark');
+function step(dt){
+  t+=dt;intro*=Math.exp(-dt*.9);
+  fall(t,dt);if(ok){sway(t,dt);measure(dt);draw()}
+  if(innerWidth>980){const gx=ptr.on?(ptr.x/DW-.5):0,gy=ptr.on?(ptr.y/DH-.5):0;mx+=(gx-mx)*Math.min(1,dt*3);my+=(gy-my)*Math.min(1,dt*3);mark.style.transform=`translate(${(mx*14).toFixed(2)}px,${(my*10).toFixed(2)}px)`}else mark.style.transform='';
+}
+let playing=0,seen=true;
+function frame(now){const dt=Math.min(.04,(now-prev)/1000||.016);prev=now;step(dt);playing=requestAnimationFrame(frame)}
+function still(){if(ok){lens.p=0;measure(.016);if(lens.on){lens.p=1;lens.v=0}petals.length=0;for(let i=0;i<N;i++){pos[i*2]=X[i];pos[i*2+1]=Y[i]}draw()}}
+function run(){cancelAnimationFrame(playing);playing=0;if(calm.matches)still();else if(seen&&!window.__manual)playing=requestAnimationFrame(frame)}
+new ResizeObserver(()=>{size();if(calm.matches||!playing)still()}).observe(hero);
+new IntersectionObserver(e=>{seen=e[0].isIntersecting;run()}).observe(hero);
+calm.addEventListener('change',run);
+cv.addEventListener('webglcontextlost',e=>{e.preventDefault();ok=false;(cv.style.display='none',document.documentElement.classList.add('no-gl'))});
+size();
+const img=new Image;img.onload=()=>{initGL(img);if(!ok)(cv.style.display='none',document.documentElement.classList.add('no-gl'));run()};img.src='blossoms.jpg';
+window.__lens=()=>{if(calm.matches)still()};
+window.__hero={step,still,GLASS};
+}
+</script>
+</body>
+</html>
